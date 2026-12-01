@@ -270,9 +270,8 @@ const FinanceDash = {
   async resolveRefund(id, status){
     if(!FB) return;
     try{
-      await FB.updateDoc(FB.doc(FB.db,'refund_requests',id), {
-        status, resolvedBy:this.currentName, resolvedByUid:this.currentUid, resolvedAt:FB.serverTimestamp()
-      });
+      const resolveRefund = FB.httpsCallable(FB.functions, 'resolveRefundSecure');
+      await resolveRefund({refundId:id,status});
       const r = this._refunds.find(x=>x.id===id); if(r) r.status=status;
       toast(status==='approved' ? '✓ রিফান্ড অনুমোদিত হয়েছে' : '✓ রিফান্ড বাতিল করা হয়েছে','success');
       this.renderRefunds();

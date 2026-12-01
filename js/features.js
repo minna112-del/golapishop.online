@@ -152,13 +152,14 @@ const OrderTracker = {
     'pending': { label: 'অর্ডার গৃহীত', icon: '📝', color: '#facc15' },
     'confirmed': { label: 'নিশ্চিত হয়েছে', icon: '✅', color: '#4ade80' },
     'assigned': { label: 'ড্রাইভার বরাদ্দ', icon: '🛵', color: '#60a5fa' },
-    'picked': { label: 'ড্রাইভার পণ্য নিয়েছে', icon: '📦', color: '#60a5fa' },
-    'transit': { label: 'পথিমধ্যে', icon: '🛵', color: '#60a5fa' },
+    'packed': { label: 'ড্রাইভার বাজার করছেন', icon: '🛒', color: '#60a5fa' },
+    'picked_up': { label: 'ড্রাইভার পণ্য নিয়েছেন', icon: '📦', color: '#60a5fa' },
+    'in_transit': { label: 'পথিমধ্যে', icon: '🛵', color: '#60a5fa' },
     'delivered': { label: 'ডেলিভারি সম্পন্ন', icon: '🎉', color: '#4ade80' },
     'cancelled': { label: 'বাতিল হয়েছে', icon: '❌', color: '#f87171' }
   },
 
-  STATUS_ORDER: ['pending', 'confirmed', 'assigned', 'picked', 'transit', 'delivered'],
+  STATUS_ORDER: ['pending', 'confirmed', 'assigned', 'packed', 'picked_up', 'in_transit', 'delivered'],
 
   async trackOrder(orderId) {
     if (!FB) { toast('সংযোগ সমস্যা', 'error'); return; }

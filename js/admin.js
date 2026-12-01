@@ -267,7 +267,7 @@ const AdminDash = {
     if(!list.length){ tbody.innerHTML=`<tr><td colspan="9" style="text-align:center;color:var(--ink-muted);padding:20px">কোনো অর্ডার নেই</td></tr>`; return; }
     tbody.innerHTML = list.map(o=>{
       const s = ORDER_STATUS[o.status]||ORDER_STATUS.pending;
-      const zoneDrivers = DriverManage.drivers.filter(d=>d.branchZone===o.branchZone);
+      const zoneDrivers = DriverManage.drivers.filter(d=>d.branchZone===o.branchZone && d.active!==false && !['inactive','suspended','resigned'].includes(d.status));
       const opts = zoneDrivers.map(d=>`<option value="${d.id}" ${o.driverId===d.id?'selected':''}>${d.name}</option>`).join('');
       const date = o.createdAt?.seconds ? new Date(o.createdAt.seconds*1000).toLocaleDateString('bn-BD') : '—';
       return `<tr>

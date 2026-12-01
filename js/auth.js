@@ -193,9 +193,18 @@ const AccountPage = {
     if(navigator.share){ navigator.share({title:'Golapi Shop Online',text,url:link}).catch(()=>{}); }
     else if(navigator.clipboard){ navigator.clipboard.writeText(link).then(()=>toast('✓ রেফারেল লিংক কপি হয়েছে','success')).catch(()=>toast('লিংক কপি করা যায়নি','error')); }
   },
-  requestNotifications(){
+  async requestNotifications(){
     if(!('Notification' in window)){ toast('এই ব্রাউজারে নোটিফিকেশন সাপোর্ট নেই','error'); return; }
-    Notification.requestPermission().then(p=>toast(p==='granted'?'✓ নোটিফিকেশন চালু হয়েছে':'নোটিফিকেশনের অনুমতি দেওয়া হয়নি',p==='granted'?'success':'error'));
+    try{
+      const permission=await Notification.requestPermission();
+      if(permission==='granted' && Auth.currentUser && FB?.registerPushToken){
+        await FB.registerPushToken(Auth.currentUser.uid);
+      }
+      toast(permission==='granted'?'✓ নোটিফিকেশন চালু হয়েছে':'নোটিফিকেশনের অনুমতি দেওয়া হয়নি',permission==='granted'?'success':'error');
+    }catch(e){
+      devWarn('notification permission failed',e.message);
+      toast('নোটিফিকেশন চালু করা যায়নি','error');
+    }
   },
   async signOut(){
     if(!FB) return;

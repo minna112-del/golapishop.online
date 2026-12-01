@@ -347,7 +347,7 @@ const Checkout = {
         // banner দেখাবে — order হারিয়ে গেছে ভাবার সুযোগ থাকবে না।
         try{
           localStorage.setItem('golapi_pending_payment', JSON.stringify({
-            orderId, method:this.pay, amount:total, zone, orderNo,
+            orderId, method:this.pay, amount:total, zone:deliveryZone, orderNo,
             guestAccessToken: guestAccessToken || null,
             at: Date.now()
           }));

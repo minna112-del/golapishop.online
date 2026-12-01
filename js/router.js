@@ -65,9 +65,12 @@ const OwnerAuth = {
         )
       );
 
+      const staff = staffSnap.exists() ? staffSnap.data() : null;
       if (
-        !staffSnap.exists() ||
-        staffSnap.data().role !== 'admin'
+        !staff ||
+        staff.role !== 'admin' ||
+        staff.active === false ||
+        ['inactive', 'suspended', 'resigned'].includes(String(staff.status || ''))
       ) {
         await FB.signOut(FB.auth).catch(() => {});
 
@@ -82,7 +85,7 @@ const OwnerAuth = {
       this._verifiedThisSession = true;
 
       if (typeof StaffChat !== 'undefined') {
-        StaffChat.init(cred.user.uid, staffSnap.data().name || 'Owner', 'admin');
+        StaffChat.init(cred.user.uid, staff.name || 'Owner', 'admin');
       }
 
       document
@@ -118,14 +121,17 @@ const OwnerAuth = {
         )
       );
 
+      const staff = staffSnap.exists() ? staffSnap.data() : null;
       if (
-        staffSnap.exists() &&
-        staffSnap.data().role === 'admin'
+        staff &&
+        staff.role === 'admin' &&
+        staff.active !== false &&
+        !['inactive', 'suspended', 'resigned'].includes(String(staff.status || ''))
       ) {
         this.currentUid = FB.auth.currentUser.uid;
         this._verifiedThisSession = true;
         if (typeof StaffChat !== 'undefined') {
-          StaffChat.init(this.currentUid, staffSnap.data().name || 'Owner', 'admin');
+          StaffChat.init(this.currentUid, staff.name || 'Owner', 'admin');
         }
         return true;
       }

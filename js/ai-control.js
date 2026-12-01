@@ -89,7 +89,7 @@ const AIControl = {
       ),
       late = this.orders.filter(
         (o) =>
-          ["assigned", "picked", "out_for_delivery"].includes(o.status) &&
+          ["assigned", "packed", "picked_up", "in_transit"].includes(o.status) &&
           this.ts(o.updatedAt || o.createdAt) &&
           Date.now() - this.ts(o.updatedAt || o.createdAt).getTime() > 7200000,
       ),

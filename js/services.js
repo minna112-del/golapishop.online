@@ -61,26 +61,10 @@ const OrdersService = {
       const order = this.cache.find(o => o.id === orderId) || { id: orderId };
       if (status === 'delivered') {
         SMSGateway.onDelivered(order);
-        this.giveReferralBonusIfEligible(order);
       }
       if (status === 'cancelled') SMSGateway.onCancelled(order);
       return true;
     } catch (e) { toast('স্ট্যাটাস আপডেট ব্যর্থ: ' + e.message, 'error'); return false; }
-  },
-  async giveReferralBonusIfEligible(order){
-    if(!FB || !order.userId) return;
-    try{
-      const userRef = FB.doc(FB.db,'users',order.userId);
-      const userSnap = await FB.getDoc(userRef);
-      if(!userSnap.exists()) return;
-      const u = userSnap.data();
-      if(!u.referredBy || u.referralBonusGiven) return;
-      const BONUS = 20;
-      await FB.updateDoc(userRef, { walletBalance: FB.increment(BONUS), referralBonusGiven: true });
-      const referrerRef = FB.doc(FB.db,'users',u.referredBy);
-      await FB.updateDoc(referrerRef, { walletBalance: FB.increment(BONUS) }).catch(()=>{});
-      devWarn('referral bonus given', order.userId);
-    }catch(e){ devWarn('referral bonus failed', e.message); }
   },
   async cancelOrder(orderId){
     if(!FB) return false;
@@ -169,21 +153,21 @@ const ReviewService = {
     if(!FB){ toast('সংযোগ সমস্যা','error'); return false; }
     if(!rating || !text.trim()){ toast('রেটিং ও মন্তব্য দিন','error'); return false; }
     try{
-      const userId = Auth.currentUser?.uid || null;
-      const matchedOrderId = await this.checkVerifiedPurchase(productId, userId);
-      const verified = !!matchedOrderId;
       let photoUrl = null;
       if(photoFile){
         const fileRef = FB.storageRef(FB.storage, `review_photos/${productId}_${Date.now()}_${photoFile.name}`);
         await FB.uploadBytes(fileRef, photoFile);
         photoUrl = await FB.getDownloadURL(fileRef);
       }
-      const reviewDoc = {
-        productId, rating:Number(rating), text:text.trim(), userName:userName||'গ্রাহক',
-        userId, verified, photoUrl, createdAt:FB.serverTimestamp()
-      };
-      if(verified) reviewDoc.orderId = matchedOrderId; // rule এই orderId খুলে সত্যিই delivered+এই ইউজারের কিনা যাচাই করে
-      await FB.addDoc(FB.collection(FB.db,'reviews'), reviewDoc);
+      const createReview = FB.httpsCallable(FB.functions, 'createReviewSecure');
+      const result = await createReview({
+        productId,
+        rating:Number(rating),
+        text:text.trim(),
+        userName:userName||'গ্রাহক',
+        photoUrl
+      });
+      const verified = result.data?.verified === true;
       toast(verified ? '✓ যাচাইকৃত মতামত জমা হয়েছে' : '✓ মতামত জমা হয়েছে','success');
       return true;
     }catch(e){ toast('মতামত জমা ব্যর্থ: '+e.message,'error'); return false; }
@@ -221,14 +205,20 @@ const RefundService = {
     if(!FB){ toast('সংযোগ সমস্যা','error'); return false; }
     if(!reason.trim()){ toast('রিফান্ডের কারণ লিখুন','error'); return false; }
     try{
-      await FB.updateDoc(FB.doc(FB.db,'orders',orderId),{refundRequested:true, refundReason:reason.trim(), refundStatus:'pending', refundRequestedAt:FB.serverTimestamp()});
+      const requestRefund = FB.httpsCallable(FB.functions, 'requestRefundSecure');
+      await requestRefund({orderId, reason:reason.trim()});
       toast('✓ রিফান্ড রিকোয়েস্ট সাবমিট হয়েছে','success');
       return true;
     }catch(e){ toast('রিকোয়েস্ট ব্যর্থ: '+e.message,'error'); return false; }
   },
   async approveRefund(orderId, status){
     if(!FB) return false;
-    try{ await FB.updateDoc(FB.doc(FB.db,'orders',orderId),{refundStatus:status, refundProcessedAt:FB.serverTimestamp()}); toast(`✓ রিফান্ড ${status==='approved'?'অনুমোদিত':'বাতিল'} হয়েছে`,'success'); return true; }
+    try{
+      const resolveRefund = FB.httpsCallable(FB.functions, 'resolveRefundSecure');
+      await resolveRefund({refundId:orderId,status});
+      toast(`✓ রিফান্ড ${status==='approved'?'অনুমোদিত':'বাতিল'} হয়েছে`,'success');
+      return true;
+    }
     catch(e){ toast('আপডেট ব্যর্থ','error'); return false; }
   }
 };

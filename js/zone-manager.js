@@ -16,14 +16,15 @@ const ZoneManagerDash = {
     try{
       const cred = await FB.signInWithEmailAndPassword(FB.auth, email, pass);
       const staffSnap = await FB.getDoc(FB.doc(FB.db,'staff',cred.user.uid));
-      if(!staffSnap.exists() || staffSnap.data().role!=='zone_manager'){
+      const staffData=staffSnap.exists()?staffSnap.data():null;
+      if(!staffData || staffData.role!=='zone_manager' || staffData.active===false || ['inactive','suspended','resigned'].includes(staffData.status)){
         await FB.signOut(FB.auth).catch(()=>{});
         msgEl.textContent='এই অ্যাকাউন্ট জোন ম্যানেজার হিসেবে অনুমোদিত নয়'; msgEl.className='form-msg err'; return;
       }
-      const data = staffSnap.data();
+      const data = staffData;
       this.currentUid = cred.user.uid;
-      this.currentZone = data.branchZone;
-      this.currentName = data.name || (BRANCH_INFO[data.branchZone]?.managerName) || 'জোন ম্যানেজার';
+      this.currentZone = data.branchZone || data.zoneId;
+      this.currentName = data.name || (BRANCH_INFO[this.currentZone]?.managerName) || 'জোন ম্যানেজার';
       if(typeof StaffChat !== 'undefined') StaffChat.init(this.currentUid, this.currentName, 'zone_manager');
       document.getElementById('zmLoginBox').style.display='none';
       document.getElementById('zmDashBox').style.display='block';
@@ -39,14 +40,41 @@ const ZoneManagerDash = {
     document.getElementById('zmLoginBox').style.display='block';
     document.getElementById('zmDashBox').style.display='none';
   },
+  updatePushButton(){
+    const button=document.getElementById('zmPushButton');
+    if(!button) return;
+    button.textContent=this._pushRegistered?'নোটিফিকেশন চালু আছে'
+      : typeof Notification!=='undefined' && Notification.permission==='granted'
+        ? 'নোটিফিকেশন সংযুক্ত করুন':'নোটিফিকেশন চালু করুন';
+  },
+  async enableOrderPush(){
+    const button=document.getElementById('zmPushButton');
+    if(!FB?.auth?.currentUser || !this.currentZone){ toast('আগে জোন ম্যানেজার হিসেবে লগইন করুন','error'); return; }
+    if(!('Notification' in window) || !('serviceWorker' in navigator)){
+      toast('এই ব্রাউজারে পুশ নোটিফিকেশন সাপোর্ট নেই','error'); return;
+    }
+    try{
+      if(Notification.permission!=='granted'){
+        const permission=await Notification.requestPermission();
+        if(permission!=='granted') throw new Error('ফোনের ব্রাউজারে নোটিফিকেশনের অনুমতি দিন');
+      }
+      if(button){ button.disabled=true; button.textContent='চালু হচ্ছে…'; }
+      const saved=await FB.registerPushToken(FB.auth.currentUser.uid);
+      if(!saved) throw new Error('পুশ টোকেন সংরক্ষণ হয়নি');
+      this._pushRegistered=true;
+      toast('এই জোনের অর্ডার নোটিফিকেশন চালু হয়েছে','success');
+    }catch(e){ toast('নোটিফিকেশন চালু হয়নি: '+(e.message||e),'error'); }
+    finally{ if(button) button.disabled=false; this.updatePushButton(); }
+  },
   async _restoreSession(){
     if(this.currentZone || !FB || !FB.auth.currentUser) return;
     try{
       const staffSnap = await FB.getDoc(FB.doc(FB.db,'staff',FB.auth.currentUser.uid));
-      if(staffSnap.exists() && staffSnap.data().role==='zone_manager'){
+      const data=staffSnap.exists()?staffSnap.data():null;
+      if(data && data.role==='zone_manager' && data.active!==false && !['inactive','suspended','resigned'].includes(data.status)){
         this.currentUid = FB.auth.currentUser.uid;
-        this.currentZone = staffSnap.data().branchZone;
-        this.currentName = staffSnap.data().name || (BRANCH_INFO[this.currentZone]?.managerName) || 'জোন ম্যানেজার';
+        this.currentZone = data.branchZone || data.zoneId;
+        this.currentName = data.name || (BRANCH_INFO[this.currentZone]?.managerName) || 'জোন ম্যানেজার';
         if(typeof StaffChat !== 'undefined') StaffChat.init(this.currentUid, this.currentName, 'zone_manager');
       }
     }catch(e){ devWarn('zone-manager session restore failed', e.message); }
@@ -62,6 +90,7 @@ const ZoneManagerDash = {
     const orders = allOrders.filter(o=>o.branchZone===this.currentZone);
     this._orders = orders;
     this.startOrderAlerts();
+    this.updatePushButton();
     const products = ALL_PRODUCTS.filter(p=>p.zone===this.currentZone);
     await DriverManage.loadDrivers();
 
@@ -224,7 +253,7 @@ const ZoneManagerDash = {
     if(!tbody) return;
     const f = document.getElementById('zmOrderStatusFilter')?.value||'';
     const list = f ? orders.filter(o=>o.status===f) : orders;
-    const zoneDrivers = DriverManage.drivers.filter(d=>d.branchZone===this.currentZone);
+      const zoneDrivers = DriverManage.drivers.filter(d=>d.branchZone===this.currentZone && d.active!==false && !['inactive','suspended','resigned'].includes(d.status));
     tbody.innerHTML = list.map(o=>{
       const s=ORDER_STATUS[o.status]||ORDER_STATUS.pending;
       const opts = zoneDrivers.map(d=>`<option value="${d.id}" ${o.driverId===d.id?'selected':''}>${d.name}</option>`).join('');
