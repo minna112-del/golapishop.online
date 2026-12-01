@@ -19,7 +19,10 @@
     <div id="zmDashBox" class="zm-dashboard" style="display:none">
       <header class="zm-dashboard-head">
         <div><span class="eyebrow">জোন কন্ট্রোল সেন্টার</span><h1 class="tiro" id="zmZoneLabel"></h1><p id="zmManagerLabel"></p></div>
-        <button class="btn btn-outline" type="button" onclick="ZoneManagerDash.logout()">লগআউট</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+          <button id="zmPushButton" class="btn btn-outline" type="button" onclick="ZoneManagerDash.enableOrderPush()">নোটিফিকেশন চালু করুন</button>
+          <button class="btn btn-outline" type="button" onclick="ZoneManagerDash.logout()">লগআউট</button>
+        </div>
       </header>
       <div id="zmEmployeeWorkspace"></div>
 
@@ -64,7 +67,7 @@
         </section>
 
         <section id="zmOrdersPane" style="display:none">
-          <div class="zm-pane-head"><div><span class="eyebrow">অর্ডার পূরণ</span><h2>এই শাখার অর্ডার</h2></div><select id="zmOrderStatusFilter" onchange="ZoneManagerDash.filterOrders()"><option value="">সব স্ট্যাটাস</option><option value="pending">পেন্ডিং</option><option value="confirmed">কনফার্মড</option><option value="processing">প্রসেসিং</option><option value="out_for_delivery">ডেলিভারিতে</option><option value="delivered">ডেলিভারড</option><option value="cancelled">বাতিল</option></select></div>
+          <div class="zm-pane-head"><div><span class="eyebrow">অর্ডার পূরণ</span><h2>এই শাখার অর্ডার</h2></div><select id="zmOrderStatusFilter" onchange="ZoneManagerDash.filterOrders()"><option value="">সব স্ট্যাটাস</option><option value="pending">পেন্ডিং</option><option value="confirmed">কনফার্মড</option><option value="assigned">ড্রাইভার অ্যাসাইনড</option><option value="packed">বাজার/পণ্য সংগ্রহ চলছে</option><option value="picked_up">সংগ্রহ সম্পন্ন</option><option value="in_transit">ডেলিভারির পথে</option><option value="delivered">ডেলিভারড</option><option value="cancelled">বাতিল</option></select></div>
           <div class="table-scroll card-box"><table class="data-table"><thead><tr><th>ID</th><th>কাস্টমার</th><th>ফোন</th><th>মোট</th><th>ড্রাইভার</th><th>স্ট্যাটাস</th><th></th></tr></thead><tbody id="zmOrdersTable"></tbody></table></div>
         </section>
 
