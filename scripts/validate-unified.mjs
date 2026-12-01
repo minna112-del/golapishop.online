@@ -18,7 +18,7 @@ for (const path of required) {
   await access(resolve(root, path), constants.R_OK);
 }
 
-const [rootPackage, netlify, registry, router, worker, driverIndex, customerConfig, driverConfig, workflow, releaseSync, dashboardUrls, releaseMetadata, manifest, twaManifest] = await Promise.all([
+const [rootPackage, netlify, registry, router, worker, driverIndex, customerConfig, driverConfig, workflow, releaseSync, dashboardUrls, releaseMetadata, manifest, twaManifest, auth, cart, customBazar, customBazarPage, checkout, functionsSource, firestoreRules, storageRules, services, admin, zoneManager] = await Promise.all([
   readFile(resolve(root, 'package.json'), 'utf8').then(JSON.parse),
   readFile(resolve(root, 'netlify.toml'), 'utf8'),
   readFile(resolve(root, 'js/core/app-registry.js'), 'utf8'),
@@ -32,8 +32,22 @@ const [rootPackage, netlify, registry, router, worker, driverIndex, customerConf
   readFile(resolve(root, 'docs/DASHBOARD-URLS-BN.md'), 'utf8'),
   readFile(resolve(root, 'dist/app-version.json'), 'utf8').then(JSON.parse),
   readFile(resolve(root, 'manifest.json'), 'utf8').then(JSON.parse),
-  readFile(resolve(root, 'twa-manifest.json'), 'utf8').then(JSON.parse)
+  readFile(resolve(root, 'twa-manifest.json'), 'utf8').then(JSON.parse),
+  readFile(resolve(root, 'js/auth.js'), 'utf8'),
+  readFile(resolve(root, 'js/pages.js'), 'utf8'),
+  readFile(resolve(root, 'js/custom-bazar.js'), 'utf8'),
+  readFile(resolve(root, 'pages/custom-bazar.html'), 'utf8'),
+  readFile(resolve(root, 'js/checkout.js'), 'utf8'),
+  readFile(resolve(root, 'functions/index.js'), 'utf8'),
+  readFile(resolve(root, 'firestore.rules'), 'utf8'),
+  readFile(resolve(root, 'storage.rules'), 'utf8'),
+  readFile(resolve(root, 'js/services.js'), 'utf8'),
+  readFile(resolve(root, 'js/admin.js'), 'utf8'),
+  readFile(resolve(root, 'js/zone-manager.js'), 'utf8')
 ]);
+
+const hasAllZones = text => ['zone_a', 'zone_b', 'zone_c', 'zone_d'].every(zone => text.includes(zone));
+const assignDriverBody = services.match(/async assignDriver\([\s\S]*?\n  },\n  async updateStatus/)?.[0] || '';
 
 const assertions = [
   [netlify.includes('publish = "dist"'), 'Netlify publish directory is not dist'],
@@ -57,7 +71,24 @@ const assertions = [
   [releaseMetadata.version === rootPackage.version && releaseMetadata.release, 'Generated release metadata is invalid'],
   [dashboardUrls.includes('/admin') && dashboardUrls.includes('/company-os') && dashboardUrls.includes('/driver/'), 'Dashboard URL documentation is incomplete'],
   [manifest.icons?.some(icon => icon.src === '/icons/head_logo-512.webp' && icon.sizes === '512x512'), 'PWA manifest 512 icon is missing or points to the wrong file'],
-  [twaManifest.icons?.some(icon => icon.src === '/icons/head_logo-512.webp' && icon.sizes === '512x512'), 'TWA manifest 512 icon is missing or points to the wrong file']
+  [twaManifest.icons?.some(icon => icon.src === '/icons/head_logo-512.webp' && icon.sizes === '512x512'), 'TWA manifest 512 icon is missing or points to the wrong file'],
+  [registry.includes("aliases: ['/executive', '/business-os', '/bussines-os']"), 'Legacy admin URLs do not resolve to the current admin login'],
+  [cart.includes('pendingAdd') && cart.includes('AuthUI.open()') && cart.includes('resumePendingAdd'), 'Add-to-cart registration gate or resume flow is missing'],
+  [customBazar.includes('pendingListFocus') && customBazar.includes('resumePendingList') && customBazar.includes('AuthUI.open()'), 'Custom Bazar registration gate or resume flow is missing'],
+  [auth.includes('Cart.resumePendingAdd()') && auth.includes('CustomBazar.resumePendingList()'), 'Authentication completion does not resume the customer action'],
+  [!auth.includes('regNid') && !auth.includes('regTrx'), 'Registration form logic contains NID or transaction fields'],
+  [customBazarPage.includes('id="cbNid"') && customBazarPage.includes('id="cbTrxId"'), 'Custom Bazar form is missing NID or transaction ID'],
+  [customBazar.includes("advanceAmount:100") && functionsSource.includes('advanceAmount: 100'), 'Custom Bazar advance is not fixed at ৳100 on both client and server'],
+  [customBazar.includes('01612-057371') && customBazar.includes('01310-006959'), 'Custom Bazar payment numbers are incorrect'],
+  [hasAllZones(customBazarPage) && hasAllZones(functionsSource), 'All four service zones are not enabled in both form and backend'],
+  [checkout.includes("paymentMethod:this.pay") && functionsSource.includes("paymentMethod === 'cod' ? 'cod' : 'pending_submission'"), 'Regular-order COD/manual payment flow is incomplete'],
+  [functionsSource.includes('exports.createCustomBazarOrderSecure') && functionsSource.includes('exports.createOrderSecure'), 'Secure order creation Functions are missing'],
+  [functionsSource.includes('exports.onOrderCreated') && functionsSource.includes("staff.role === 'zone_manager'"), 'New-order notification Function does not cover zone managers'],
+  [services.includes("status: 'assigned'") && !/paymentStatus|verified/.test(assignDriverBody), 'Driver assignment is incorrectly gated by payment verification'],
+  [admin.includes("private','payment") && zoneManager.includes("private','payment"), 'Admin or zone manager cannot load the Custom Bazar transaction ID'],
+  [firestoreRules.includes("docId == 'payment'") && firestoreRules.includes('staffZone()'), 'Zone manager private-payment read rule is missing'],
+  [firestoreRules.includes('allow create: if false;') && functionsSource.includes('createReviewSecure'), 'Review creation is not protected by a secure Function'],
+  [storageRules.includes('match /prescriptions/{userId}/{fileName=**}') && storageRules.includes('request.auth.uid == userId'), 'Prescription storage is not user-scoped']
 ];
 
 for (const [passed, message] of assertions) {
