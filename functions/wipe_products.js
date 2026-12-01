@@ -1,7 +1,10 @@
-const admin = require('firebase-admin');
-admin.initializeApp({ storageBucket: 'golapishoponline.firebasestorage.app' });
-const db = admin.firestore();
-const bucket = admin.storage().bucket();
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
+const { getStorage } = require('firebase-admin/storage');
+
+initializeApp({ storageBucket: 'golapishoponline.firebasestorage.app' });
+const db = getFirestore();
+const bucket = getStorage().bucket();
 
 async function main() {
   console.log('=== সব প্রোডাক্ট ও ছবি মোছা শুরু হচ্ছে ===');

@@ -1,30 +1,25 @@
-/* functions/index.js
+/* functions/index.js — production Cloud Functions
  *
- * README.md-এ স্পষ্ট করে লেখা ছিল:
- *   "⚠️ এখনো বাকি: actual notification পাঠানোর ট্রিগার (Cloud Function দরকার —
- *    Blaze plan + Firebase CLI/কম্পিউটার লাগবে, iPhone থেকে সম্ভব না)"
- *
- * firebase-init.js শুধু token রেজিস্টার করত (registerPushToken) — token দিয়ে
- * আসলে কাউকে notification *পাঠানোর* কোনো server-side কোড repo-তে ছিল না।
- * এই ফাইলটাই সেই বাকি অংশ।
- *
- * এখানে আরেকটা fix-ও আছে: checkout audit-এ ধরা পড়েছিল payment.js-এর
- * cancelOrder() client থেকে সরাসরি wallet/coupon/stock refund করার চেষ্টা করত,
- * কিন্তু Firestore rules নিজের walletBalance client-side বদলাতে দেয় না —
- * ফলে refund silently fail করত (.catch(()=>{}) দিয়ে গেলা হতো), কাস্টমারের
- * টাকা হারিয়ে যেত। Admin SDK security rules bypass করে, তাই এই refund এখন
- * এখানে, server-side, verify করে করা হয় — client rule আলগা করার দরকার নেই।
+ * নতুন অর্ডারের staff push, customer status push, নিরাপদ order/profile/review/
+ * refund/payout writes, driver transitions এবং Custom Bazar bill—সব server-side
+ * validation ও Admin SDK transaction দিয়ে পরিচালিত হয়।
  */
 
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { setGlobalOptions } = require('firebase-functions/v2');
-const admin = require('firebase-admin');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
 const crypto = require('node:crypto');
 
-admin.initializeApp();
-const db = admin.firestore();
-const messaging = admin.messaging();
+// Keep the existing FieldValue call sites while using Firebase Admin's
+// supported modular API (the removed namespace API breaks on Admin SDK 14).
+const admin = { firestore: { FieldValue } };
+
+initializeApp();
+const db = getFirestore();
+const messaging = getMessaging();
 
 function createGuestAccessToken() {
   return crypto.randomBytes(24).toString('base64url');
@@ -42,12 +37,21 @@ function guestTokenMatches(storedHash, token) {
   }
 }
 
+function isActiveStaff(staff) {
+  return Boolean(staff) && staff.active !== false &&
+    !['inactive', 'suspended', 'resigned'].includes(String(staff.status || ''));
+}
+
 async function canMutateOrder({ tx, orderRef, order, uid, guestAccessToken, allowStaff = false }) {
   if (uid && order.userId === uid) return true;
   if (uid && allowStaff) {
     const staffSnap = await tx.get(db.collection('staff').doc(uid));
-    const role = staffSnap.exists ? staffSnap.data()?.role : null;
-    if (role === 'admin' || role === 'zone_manager') return true;
+    const staff = staffSnap.exists ? staffSnap.data() : null;
+    if (isActiveStaff(staff) && staff.role === 'admin') return true;
+    if (isActiveStaff(staff) && staff.role === 'zone_manager') {
+      const staffZone = String(staff.branchZone || staff.zoneId || '');
+      return Boolean(staffZone) && staffZone === String(order.branchZone || '');
+    }
   }
   if (order.userId != null) return false;
   const accessSnap = await tx.get(orderRef.collection('private').doc('access'));
@@ -59,7 +63,11 @@ setGlobalOptions({ region: 'asia-south1', maxInstances: 10 });
 
 const STATUS_LABEL_BN = {
   pending: 'অর্ডার গ্রহণ করা হয়েছে',
+  confirmed: 'অর্ডার নিশ্চিত করা হয়েছে',
   assigned: 'ডেলিভারি ম্যানের কাছে পাঠানো হয়েছে',
+  packed: 'ড্রাইভার বাজার বা পণ্য সংগ্রহ করছেন',
+  picked_up: 'পণ্য সংগ্রহ সম্পন্ন হয়েছে',
+  in_transit: 'ডেলিভারির পথে',
   picked: 'পণ্য সংগ্রহ করা হয়েছে',
   out_for_delivery: 'ডেলিভারির পথে',
   delivered: 'ডেলিভারি সম্পন্ন হয়েছে',
@@ -294,8 +302,8 @@ exports.createCustomerProfileSecure = onCall(async (request) => {
  *    order তৈরি করা সম্ভব ছিল। এখন orders create rule সম্পূর্ণ বন্ধ
  *    (allow create: if false) — সব order এই ফাংশন দিয়ে তৈরি হয়, যেখানে দাম,
  *    ছাড়, শিপিং, wallet — সবকিছুই server-side, live Firestore ডেটা থেকে,
- *    নিজে recalculate করা হয়। Guest checkout-ও কাজ করে (request.auth
- *    optional) — শুধু userId null থাকবে, ঠিক আগের rule যেমন allow করত।
+ *    নিজে recalculate করা হয়। ব্যবসার বর্তমান নিয়ম অনুযায়ী অর্ডারের আগে
+ *    customer login বাধ্যতামূলক; public browsing-এর জন্য login লাগে না।
  * ------------------------------------------------------------------- */
 const DELIVERY_DEFAULTS = { baseFee: 30, perKmFee: 8, perItemFee: 3, avgDistanceKm: 3, freeAboveSubtotal: 1000 };
 const PHONE_RE = /^(?:\+880|880|0)1[3-9]\d{8}$/;
@@ -643,7 +651,7 @@ exports.submitCustomBazarBill = onCall(async (request) => {
   }
   const staffSnap = await db.collection('staff').doc(uid).get();
   const staff = staffSnap.data();
-  if (!staffSnap.exists || staff?.role !== 'driver' || staff?.active === false) throw new HttpsError('permission-denied', 'ড্রাইভার অনুমোদিত নয়।');
+  if (!staffSnap.exists || staff?.role !== 'driver' || !isActiveStaff(staff)) throw new HttpsError('permission-denied', 'ড্রাইভার অনুমোদিত নয়।');
   const orderRef = db.collection('orders').doc(orderId);
   await db.runTransaction(async tx => {
     const snap = await tx.get(orderRef);
@@ -656,6 +664,117 @@ exports.submitCustomBazarBill = onCall(async (request) => {
     tx.update(orderRef, { billAmount: amount, billUpdatedAt: admin.firestore.FieldValue.serverTimestamp() });
   });
   return { billAmount: amount, balanceDue: amount - 100 };
+});
+
+// Review creation is server-side so only an actually delivered product review
+// receives the verified badge; site/general reviews remain valid but unverified.
+exports.createReviewSecure = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'মতামত দিতে লগইন করুন।');
+  const data = request.data || {};
+  const productId = typeof data.productId === 'string' ? data.productId.trim().slice(0, 120) : '';
+  const rating = Number(data.rating);
+  const text = typeof data.text === 'string' ? data.text.trim().slice(0, 2000) : '';
+  const suppliedName = typeof data.userName === 'string' ? data.userName.trim().slice(0, 100) : '';
+  const photoUrl = data.photoUrl == null ? null : String(data.photoUrl).trim();
+  if (!productId || !Number.isInteger(rating) || rating < 1 || rating > 5 || text.length < 2) {
+    throw new HttpsError('invalid-argument', 'রেটিং ও মতামত সঠিকভাবে দিন।');
+  }
+  if (photoUrl && !/^https:\/\/firebasestorage\.googleapis\.com\//.test(photoUrl)) {
+    throw new HttpsError('invalid-argument', 'রিভিউ ছবির লিংক সঠিক নয়।');
+  }
+
+  let matchedOrderId = null;
+  if (productId !== 'SITE_REVIEW') {
+    const orders = await db.collection('orders').where('userId', '==', uid).limit(250).get();
+    for (const orderDoc of orders.docs) {
+      const order = orderDoc.data();
+      const items = Array.isArray(order.items) ? order.items : [];
+      if (order.status === 'delivered' && items.some(item => String(item?.productId || item?.id || '') === productId)) {
+        matchedOrderId = orderDoc.id;
+        break;
+      }
+    }
+  }
+  const profile = await db.collection('users').doc(uid).get();
+  const profileName = profile.exists ? String(profile.data()?.name || '').trim().slice(0, 100) : '';
+  const verified = Boolean(matchedOrderId);
+  const review = {
+    productId, rating, text,
+    userName: profileName || suppliedName || 'গ্রাহক',
+    userId: uid, verified, photoUrl,
+    createdAt: admin.firestore.FieldValue.serverTimestamp()
+  };
+  if (matchedOrderId) review.orderId = matchedOrderId;
+  const reviewRef = await db.collection('reviews').add(review);
+  return { reviewId: reviewRef.id, verified };
+});
+
+// Customer refund requests are recorded in both the order and the finance
+// queue atomically. The published policy allows requests within 24 hours.
+exports.requestRefundSecure = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'লগইন করা আবশ্যক।');
+  const orderId = typeof request.data?.orderId === 'string' ? request.data.orderId.trim() : '';
+  const reason = typeof request.data?.reason === 'string' ? request.data.reason.trim().slice(0, 500) : '';
+  if (!/^[a-zA-Z0-9_-]{8,100}$/.test(orderId) || reason.length < 3) {
+    throw new HttpsError('invalid-argument', 'অর্ডার ও রিফান্ডের কারণ সঠিকভাবে দিন।');
+  }
+  const orderRef = db.collection('orders').doc(orderId);
+  const refundRef = db.collection('refund_requests').doc(orderId);
+  await db.runTransaction(async tx => {
+    const [orderSnap, refundSnap] = await Promise.all([tx.get(orderRef), tx.get(refundRef)]);
+    if (!orderSnap.exists) throw new HttpsError('not-found', 'অর্ডার পাওয়া যায়নি।');
+    const order = orderSnap.data();
+    if (order.userId !== uid) throw new HttpsError('permission-denied', 'এই অর্ডার আপনার নয়।');
+    if (order.status !== 'delivered') throw new HttpsError('failed-precondition', 'শুধু ডেলিভারি সম্পন্ন অর্ডারে রিফান্ড চাওয়া যাবে।');
+    if (refundSnap.exists || order.refundRequested === true) throw new HttpsError('already-exists', 'এই অর্ডারের রিফান্ড অনুরোধ আগেই জমা হয়েছে।');
+    const deliveredAt = order.deliveredAt?.toMillis?.() || order.updatedAt?.toMillis?.() || 0;
+    if (deliveredAt && Date.now() - deliveredAt > 24 * 60 * 60 * 1000) {
+      throw new HttpsError('failed-precondition', 'ডেলিভারির ২৪ ঘণ্টার মধ্যে রিফান্ড অনুরোধ করতে হবে।');
+    }
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    const amount = Number(order.billAmount ?? order.total ?? order.payableTotal ?? order.subtotal ?? 0);
+    tx.set(refundRef, {
+      orderId, orderNumber: order.orderNumber || orderId,
+      customerName: order.customerName || '', customerPhone: order.customerPhone || '',
+      zone: order.branchZone || null, amount: Number.isFinite(amount) ? amount : 0,
+      reason, status: 'pending', requestedBy: 'customer', requestedByUid: uid, createdAt: now
+    });
+    tx.update(orderRef, {
+      refundRequested: true, refundReason: reason,
+      refundStatus: 'pending', refundRequestedAt: now
+    });
+  });
+  return { refundId: orderId, status: 'pending' };
+});
+
+// Admin/Finance resolves the queue and the customer-visible order status in
+// one transaction so the two screens cannot disagree.
+exports.resolveRefundSecure = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'লগইন করা আবশ্যক।');
+  const refundId = typeof request.data?.refundId === 'string' ? request.data.refundId.trim() : '';
+  const status = ['approved', 'rejected'].includes(request.data?.status) ? request.data.status : '';
+  if (!refundId || !status) throw new HttpsError('invalid-argument', 'সঠিক রিফান্ড ও সিদ্ধান্ত দিন।');
+  const staffSnap = await db.collection('staff').doc(uid).get();
+  const staff = staffSnap.exists ? staffSnap.data() : null;
+  if (!isActiveStaff(staff) || !['admin', 'finance', 'financial_controller'].includes(String(staff.role || ''))) {
+    throw new HttpsError('permission-denied', 'রিফান্ড সিদ্ধান্তের অনুমতি নেই।');
+  }
+  const refundRef = db.collection('refund_requests').doc(refundId);
+  await db.runTransaction(async tx => {
+    const refundSnap = await tx.get(refundRef);
+    if (!refundSnap.exists) throw new HttpsError('not-found', 'রিফান্ড অনুরোধ পাওয়া যায়নি।');
+    const refund = refundSnap.data();
+    const orderId = String(refund.orderId || refundId);
+    const orderRef = db.collection('orders').doc(orderId);
+    const orderSnap = await tx.get(orderRef);
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(refundRef, { status, resolvedByUid: uid, resolvedBy: staff.name || '', resolvedAt: now, updatedAt: now });
+    if (orderSnap.exists) tx.update(orderRef, { refundStatus: status, refundProcessedAt: now });
+  });
+  return { refundId, status };
 });
 
 /* ---------------------------------------------------------------------
@@ -771,7 +890,7 @@ exports.getStaffDirectorySecure = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'লগইন করা আবশ্যক।');
   const self = await db.collection('staff').doc(uid).get();
-  if (!self.exists) throw new HttpsError('permission-denied', 'Staff account প্রয়োজন।');
+  if (!self.exists || !isActiveStaff(self.data())) throw new HttpsError('permission-denied', 'সক্রিয় Staff account প্রয়োজন।');
 
   const snap = await db.collection('staff').get();
   const staff = snap.docs.map(d => {
@@ -872,7 +991,7 @@ exports.requestPayoutSecure = onCall(async (request) => {
 
   const staffDoc = await db.collection('staff').doc(uid).get();
   const staffData = staffDoc.data();
-  if (!staffDoc.exists || staffData?.role !== 'driver') {
+  if (!staffDoc.exists || staffData?.role !== 'driver' || !isActiveStaff(staffData)) {
     throw new HttpsError('permission-denied', 'শুধুমাত্র ড্রাইভার এই ফিচার ব্যবহার করতে পারবেন।');
   }
   const driverId = String(staffData?.driverId || uid);
